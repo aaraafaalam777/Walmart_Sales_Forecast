@@ -1,0 +1,133 @@
+import pandas as pd
+from prophet import Prophet
+import matplotlib.pyplot as plt
+from prophet.diagnostics import cross_validation, performance_metrics
+
+# Load dataset
+df = pd.read_csv("Walmart_Sales.csv")
+
+# Prepare data for Prophet
+df_prophet = df[['Date', 'Weekly_Sales']].rename(columns={'Date':'ds', 'Weekly_Sales':'y'})
+df_prophet['ds'] = pd.to_datetime(df_prophet['ds'], dayfirst=True)
+
+# Train Prophet model
+model = Prophet()
+model.fit(df_prophet)
+
+# Create future dataframe (forecast next 12 weeks)
+future = model.make_future_dataframe(periods=12, freq='W')
+forecast = model.predict(future)
+
+# Plot forecast
+model.plot(forecast)
+plt.show()
+
+# Plot forecast components (trend, weekly, yearly seasonality)
+model.plot_components(forecast)
+plt.show()
+
+# ---------------- Evaluation ----------------
+# Perform cross validation (example: forecast horizon = 60 days)
+df_cv = cross_validation(model, initial="365 days", period="180 days", horizon="60 days")
+
+# Calculate performance metrics
+df_perf = performance_metrics(df_cv)
+print(df_perf.head())
+
+# Optional: plot metrics (requires prophet.plot)
+from prophet.plot import plot_cross_validation_metric
+plot_cross_validation_metric(df_cv, metric='mape')
+plt.show()
+
+#The UI interface using Streamlit
+
+import streamlit as st
+import pandas as pd
+from prophet import Prophet
+from prophet.plot import plot_plotly, plot_components_plotly
+from prophet.diagnostics import cross_validation, performance_metrics
+import plotly.express as px
+
+st.set_page_config(page_title="Sales Forecasting App", layout="wide")
+
+st.title("📈 Walmart Sales Forecasting using Facebook Prophet")
+
+# ---------------- Sidebar ----------------
+st.sidebar.header("⚙️ Settings")
+
+# File uploader in sidebar
+uploaded_file = st.sidebar.file_uploader("Upload your sales CSV file", type=["csv"])
+
+# Forecast frequency selection
+freq_option = st.sidebar.selectbox("Select Forecast Frequency", ["Days", "Weeks", "Months"])
+
+# Forecast horizon input
+periods_input = st.sidebar.number_input(
+    f"How many {freq_option.lower()} to forecast?",
+    min_value=4, max_value=365, value=12, step=1
+)
+
+# Map frequency choice
+freq_map = {"Days": "D", "Weeks": "W", "Months": "M"}
+freq = freq_map[freq_option]
+
+# ---------------- Main Content ----------------
+if uploaded_file is not None:
+    df = pd.read_csv(uploaded_file)
+
+    st.subheader("📂 Raw Data")
+    st.write(df.head())
+
+    # Prepare data
+    df_prophet = df[['Date', 'Weekly_Sales']].rename(columns={'Date': 'ds', 'Weekly_Sales': 'y'})
+    df_prophet['ds'] = pd.to_datetime(df_prophet['ds'], dayfirst=True)  # 👈 Fix for DD-MM-YYYY
+
+    st.subheader("📊 Time Series Data")
+    st.line_chart(df_prophet.set_index('ds')['y'])
+
+    # Train Prophet model
+    model = Prophet()
+    model.fit(df_prophet)
+
+    # Forecast
+    future = model.make_future_dataframe(periods=periods_input, freq=freq)
+    forecast = model.predict(future)
+
+    st.subheader("🔮 Forecast Data")
+    st.write(forecast[['ds', 'yhat', 'yhat_lower', 'yhat_upper']].tail())
+
+    # Plot forecast
+    st.subheader("📈 Forecast Plot")
+    fig1 = plot_plotly(model, forecast)
+    st.plotly_chart(fig1, use_container_width=True)
+
+    # Plot components
+    st.subheader("📊 Forecast Components")
+    fig2 = plot_components_plotly(model, forecast)
+    st.plotly_chart(fig2, use_container_width=True)
+
+    # Cross-validation & performance metrics
+    st.subheader("📉 Model Performance (Cross-Validation)")
+    try:
+        df_cv = cross_validation(model, initial="365 days", period="180 days", horizon="60 days")
+        df_perf = performance_metrics(df_cv)
+        st.write(df_perf.head())
+
+        # Plot MAPE
+        fig3 = px.line(df_perf, x='horizon', y='mape', title="MAPE over Horizon")
+        st.plotly_chart(fig3, use_container_width=True)
+
+    except Exception as e:
+        st.warning(f"Cross-validation skipped due to error: {e}")
+
+    # Download forecast
+    st.subheader("📥 Download Forecast")
+    csv = forecast.to_csv(index=False).encode("utf-8")
+    st.download_button(
+        label="Download Forecast as CSV",
+        data=csv,
+        file_name="forecast_results.csv",
+        mime="text/csv",
+    )
+else:
+    st.info("Please upload a CSV file with `Date` and `Weekly_Sales` columns to continue.")
